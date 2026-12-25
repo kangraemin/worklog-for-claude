@@ -60,14 +60,19 @@ AI_WORKLOG_DIR="${AI_WORKLOG_DIR:-$HOME/.claude}"
 _load_settings_env() {
   local f="$1"
   [ -f "$f" ] || return 0
-  eval "$($PYTHON -c "
-import json
+  # eval 금지: 레포의 settings.json 은 남이 만든 값일 수 있다. 정해진 키만 읽는다.
+  local key value
+  while IFS='=' read -r key value; do
+    [ -n "$key" ] && export "$key=$value"
+  done < <($PYTHON -c "
+import json, re, sys
 try:
-    cfg = json.load(open('$f'))
+    cfg = json.load(open(sys.argv[1]))
     for k, v in cfg.get('env', {}).items():
-        print(f'export {k}=\"{v}\"')
+        if re.fullmatch(r'WORKLOG_[A-Z_]+|NOTION_DB_ID', k):
+            print(f'{k}={v}')
 except: pass
-" 2>/dev/null || true)"
+" "$f" 2>/dev/null || true)
 }
 # 글로벌 → 프로젝트 순서로 로드 (프로젝트가 덮어씀)
 _load_settings_env "$AI_WORKLOG_DIR/settings.json"
@@ -87,11 +92,19 @@ SNAPSHOT_DIR="$HOME/.claude/worklogs"
 SNAPSHOT_FILE="$SNAPSHOT_DIR/.snapshot"
 mkdir -p "$SNAPSHOT_DIR"
 
-if [ -f "$SNAPSHOT_FILE" ]; then
-  SNAPSHOT_TS=$($PYTHON -c "import json; print(json.load(open('$SNAPSHOT_FILE')).get('timestamp', 0))" 2>/dev/null || echo "0")
-else
-  SNAPSHOT_TS=0
-fi
+# 프로젝트마다 따로 잰다. 이 프로젝트의 기록이 없으면 latest (가장 최근 세션만)
+SNAPSHOT_TS=$($PYTHON - "$SNAPSHOT_FILE" "$PROJECT_CWD" 2>/dev/null <<'PY' || echo latest
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    d = {}
+if "projects" in d:
+    print(d["projects"].get(sys.argv[2]) or "latest")
+else:  # 예전 형식
+    print(d.get("timestamp") or "latest")
+PY
+)
 
 # ── 토큰/비용 계산 ───────────────────────────────────────────────────────────
 TOKEN_COST_SCRIPT="$AI_WORKLOG_DIR/scripts/token-cost.py"
@@ -189,7 +202,7 @@ if [ "$WORKLOG_DEST" = "notion" ] || [ "$WORKLOG_DEST" = "notion-only" ]; then
     # Title: 요약에서 첫 내용 줄 추출 (### 헤더 스킵, - 제거)
     TITLE=$(echo "$SUMMARY" | grep -v '^\s*$' | grep -v '^###' | head -1 | sed 's/^- //')
 
-    bash "$NOTION_SCRIPT" \
+    if bash "$NOTION_SCRIPT" \
       "$TITLE" \
       "$DATE" \
       "$PROJECT" \
@@ -198,13 +211,40 @@ if [ "$WORKLOG_DEST" = "notion" ] || [ "$WORKLOG_DEST" = "notion-only" ]; then
       "$MODEL" \
       "$TOKENS" \
       "$DATETIME" \
-      "$ENTRY" 2>/dev/null && echo "Notion 전송 완료" || echo "Notion 전송 실패" >&2
+      "$ENTRY" 2>/dev/null; then
+      echo "Notion 전송 완료"
+      # 나중에 /worklog-migrate 가 같은 항목을 또 보내지 않게 적어 둔다
+      MIGRATE_SCRIPT="$AI_WORKLOG_DIR/scripts/notion-migrate-worklogs.sh"
+      if [ "$WORKLOG_DEST" = "notion" ] && [ -f "$MIGRATE_SCRIPT" ]; then
+        _ENTRY_FILE=$(mktemp)
+        printf '%s\n' "$ENTRY" > "$_ENTRY_FILE"
+        bash "$MIGRATE_SCRIPT" --record-sent "$_ENTRY_FILE" --date "$DATE" "$WORKLOG_DIR" >/dev/null 2>&1 \
+          || echo "worklog-for-claude: 전송 기록(.migrated) 실패" >&2
+        rm -f "$_ENTRY_FILE"
+        [ "$WORKLOG_GIT_TRACK" = "true" ] && git add "$WORKLOG_DIR/.migrated" 2>/dev/null || true
+      fi
+    else
+      echo "Notion 전송 실패" >&2
+    fi
   fi
 fi
 
 # ── 스냅샷 갱신 ──────────────────────────────────────────────────────────────
 NOW_TS=$(date +%s)
-echo "{\"timestamp\":$NOW_TS}" > "$SNAPSHOT_FILE" 2>/dev/null || echo "worklog-for-claude: snapshot 갱신 실패 ($SNAPSHOT_FILE)" >&2
+$PYTHON - "$SNAPSHOT_FILE" "$PROJECT_CWD" "$NOW_TS" 2>/dev/null <<'PY' || echo "worklog-for-claude: snapshot 갱신 실패 ($SNAPSHOT_FILE)" >&2
+import json, os, sys
+path, cwd, now = sys.argv[1], sys.argv[2], int(sys.argv[3])
+try:
+    d = json.load(open(path))
+    projects = dict(d.get("projects") or {})
+except Exception:
+    projects = {}
+projects[cwd] = now
+tmp = f"{path}.{os.getpid()}"
+with open(tmp, "w") as f:
+    json.dump({"timestamp": now, "projects": projects}, f)
+os.replace(tmp, path)
+PY
 
 # ── pending 마커 정리 ─────────────────────────────────────────────────────────
 PENDING_DIR="$HOME/.claude/worklogs/.pending"

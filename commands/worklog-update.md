@@ -9,7 +9,7 @@ description: worklog-for-claude 최신 버전 확인 및 업데이트
 ## Step 1: 버전 확인
 
 ```bash
-bash "$HOME/.claude/scripts/worklog-update-check.sh" --check-only
+bash "${AI_WORKLOG_DIR:-$HOME/.claude}/scripts/worklog-update-check.sh" --check-only
 ```
 
 ## Step 2: 결과 처리
@@ -20,5 +20,5 @@ bash "$HOME/.claude/scripts/worklog-update-check.sh" --check-only
 ## Step 3: 업데이트 실행 (사용자 승인 시)
 
 ```bash
-bash "$HOME/.claude/scripts/worklog-update-check.sh" --force
+bash "${AI_WORKLOG_DIR:-$HOME/.claude}/scripts/worklog-update-check.sh" --force
 ```

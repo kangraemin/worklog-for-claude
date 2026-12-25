@@ -67,9 +67,9 @@ flowchart TD
 
 **In a plain terminal**, the [post-commit hook](hooks/post-commit.sh) asks `claude -p` for a summary based on the commit message and the names of the changed files. The commit is already made, but your prompt waits for the summary. If that fails, the entry contains the commit message and file list.
 
-**Tokens and cost** come from the session logs Claude Code keeps on your machine. [`token-cost.py`](scripts/token-cost.py) adds up this project's usage since the last entry and applies a price table. [`duration.py`](scripts/duration.py) adds up the durations recorded in the same logs, not the time on the clock.
+**Tokens and cost** come from the session logs Claude Code keeps on your machine. [`token-cost.py`](scripts/token-cost.py) adds up this project's usage since its last entry and applies a price table. A project's first entry counts the latest session only. [`duration.py`](scripts/duration.py) adds up the durations recorded in the same logs, not the time on the clock.
 
-**Migration is safe to repeat.** The [migration script](scripts/notion-migrate-worklogs.sh) remembers what it has sent and skips it next time. It doesn't know about entries that went to Notion when they were written; see [Known problems](#known-problems).
+**Migration is safe to repeat.** The [migration script](scripts/notion-migrate-worklogs.sh) remembers what it has sent and skips it next time. Entries sent to Notion when they were written are recorded too.
 
 ## Notion setup
 
@@ -92,22 +92,17 @@ These live under `env` in Claude Code's `settings.json`. The token goes in `.env
 | `WORKLOG_DEST` | `git` (local file), `notion` (local file and Notion), `notion-only` | `git` |
 | `WORKLOG_GIT_TRACK` | `true`, `false` | `true` |
 | `WORKLOG_LANG` | `ko`, `en` | `ko` |
+| `WORKLOG_AUTO_UPDATE` | `true`, `false` (turns off the daily self-update) | `true` |
 | `NOTION_DB_ID` | Database ID | none |
 | `AI_WORKLOG_DIR` | Install folder, set by the installer | `~/.claude` |
 | `NOTION_TOKEN` | Notion integration token (in `.env`) | none |
 
 ## Known problems
 
-- **Cost is an estimate and can read $0.** The price table covers Claude Opus 4.6, Sonnet 4.6 and Haiku 4.5, last checked on 2026-03-18. Any other model counts as $0.
-- **The first entry can look huge.** With no earlier entry to count from, it includes the project's whole logged history.
-- **Switching projects can lose usage.** The "last entry" time is shared by all projects, so an entry in one hides earlier unlogged usage in another.
-- **A global install bypasses your repo's own git hooks.** It sets git's `core.hooksPath`, so git stops looking in `.git/hooks`. Only a file named `.git/hooks/post-commit.local` is still called. Other hooks, such as `pre-commit`, are not.
-- **Terminal commits can get stuck in a loop.** An update, or installing twice in one repo, can save the tool's own hook as `.git/hooks/post-commit.local`, which then calls itself. If that file mentions `worklog-for-claude`, delete it.
-- **Updates install themselves.** Once a day, the tool downloads the newest files from the `main` branch and replaces its own. No setting turns this off.
-- **A single-project install is only partly separate.** The update check also adds its hooks to `~/.claude/settings.json` if that file exists. Terminal commits are not logged unless `AI_WORKLOG_DIR` is set in your shell. `/worklog-update` looks for its script only in `~/.claude`, so it fails without a global install.
-- **`/worklog-migrate --all` can duplicate entries.** With `WORKLOG_DEST=notion`, each entry already goes to Notion when it is written, but the migration script doesn't record that and sends it again.
-- **Migrated entries use Korean time.** The script stamps every entry as UTC+9, whatever your time zone.
-- **`/worklog-config` can't run its health check.** The installer doesn't copy that script.
+- **Cost is an estimate.** It uses the [official price list](https://platform.claude.com/docs/en/about-claude/pricing) as checked on 2026-12-25. A model missing from it counts as $0. Non-token charges such as web search are left out.
+- **A global install changes git's `core.hooksPath`.** Your repo's `.git/hooks` still run through small forwarder files. A tool that writes into that folder, such as `git lfs install`, may report that a hook already exists. If you already had a `core.hooksPath` with its own `post-commit`, it is left alone and the installer prints the line to add.
+- **Updates install themselves.** Once a day, the tool downloads the newest files from the `main` branch and replaces its own. Set `WORKLOG_AUTO_UPDATE=false` to turn this off; `/worklog-update` still works.
+- **Old entries can be sent twice.** Entries that went to Notion before this version were not recorded, so `/worklog-migrate --all` sends them again. Use `--date` to pick days.
 
 ## Uninstall
 
@@ -115,11 +110,11 @@ These live under `env` in Claude Code's `settings.json`. The token goes in `.env
 bash <(curl -fsSL https://raw.githubusercontent.com/kangraemin/worklog-for-claude/main/uninstall.sh)
 ```
 
-Your `.worklogs/` files and `.env` stay. Back up `settings.json` first: the uninstaller removes every hook whose command contains names like `stop.sh` or `session-end.sh`, even if it belongs to another tool.
+Your `.worklogs/` files and `.env` stay. The uninstaller removes only hooks that point to files it installed. A hook file that still holds your own code stays registered.
 
 ## Tests
 
-The nine Python files in [`tests/`](tests) cover installing, the hooks, writing entries and migration:
+The ten Python files in [`tests/`](tests) cover installing, the hooks, writing entries and migration:
 
 ```bash
 python3 -m pytest tests/

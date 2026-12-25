@@ -567,6 +567,7 @@ EXPECTED_HOOKS = {
 EXPECTED_SCRIPTS = {
     "worklog-write.sh", "notion-worklog.sh", "notion-migrate-worklogs.sh",
     "token-cost.py", "duration.py", "worklog-update-check.sh",
+    "healthcheck.sh",
 }
 EXPECTED_COMMANDS = {
     "worklog.md", "worklog-migrate.md", "worklog-update.md",

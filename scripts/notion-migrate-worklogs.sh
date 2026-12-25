@@ -22,6 +22,7 @@ DRY_RUN=false
 TARGET_DATE=""
 DELETE_AFTER=false
 SET_MODE=""
+RECORD_SENT=""
 WORKLOGS_DIR=""
 
 while [[ $# -gt 0 ]]; do
@@ -30,6 +31,7 @@ while [[ $# -gt 0 ]]; do
     --date)         TARGET_DATE="$2"; shift 2 ;;
     --delete-after) DELETE_AFTER=true; shift ;;
     --set-mode)     SET_MODE="$2"; shift 2 ;;
+    --record-sent)  RECORD_SENT="$2"; shift 2 ;;   # worklog-write.sh 전용: 방금 보낸 항목 기록
     *) WORKLOGS_DIR="$1"; shift ;;
   esac
 done
@@ -55,7 +57,7 @@ if [ ! -d "$WORKLOGS_DIR" ]; then
   exit 1
 fi
 
-if [ "$DRY_RUN" = false ]; then
+if [ "$DRY_RUN" = false ] && [ -z "$RECORD_SENT" ]; then
   if [ -z "${NOTION_TOKEN:-}" ]; then
     echo "ERROR: NOTION_TOKEN 필요 (.env에 설정)" >&2
     exit 1
@@ -69,8 +71,9 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 $PYTHON - "$WORKLOGS_DIR" "$TARGET_DATE" "$DRY_RUN" "$DELETE_AFTER" "$SCRIPT_DIR" \
-  "${NOTION_TOKEN:-}" "${NOTION_DB_ID:-}" <<'PYEOF'
+  "${NOTION_TOKEN:-}" "${NOTION_DB_ID:-}" "$RECORD_SENT" <<'PYEOF'
 import sys, os, re, subprocess
+from datetime import datetime
 
 worklogs_dir = sys.argv[1]
 target_date  = sys.argv[2]
@@ -260,6 +263,16 @@ def fingerprint(e):
 
 migrated = load_migrated()
 
+record_sent = sys.argv[8]
+if record_sent:
+    with open(record_sent, encoding='utf-8') as f:
+        lines = f.read().split('\n')
+    start = next((i for i, l in enumerate(lines) if re.match(r'^## \d{2}:\d{2}', l)), None)
+    entry = parse_entry(target_date, '', '\n'.join(lines[start:])) if start is not None else None
+    if entry and fingerprint(entry) not in migrated:
+        save_migrated(fingerprint(entry), migrated)
+    sys.exit(0)
+
 total, success, failed, skipped = 0, 0, 0, 0
 deleted_files = []
 
@@ -294,7 +307,9 @@ for filename in md_files:
             success += 1
             continue
 
-        datetime_str = f"{e['date']}T{e['time']}:00+09:00"
+        # 그 날짜의 이 컴퓨터 시간대 (서머타임 포함)
+        local_dt = datetime.strptime(f"{e['date']} {e['time']}", "%Y-%m-%d %H:%M").astimezone()
+        datetime_str = local_dt.isoformat()
         result = subprocess.run(
             [
                 "bash", os.path.join(script_dir, "notion-worklog.sh"),

@@ -265,7 +265,7 @@ class TestMissingSingleScript(_Base):
         self._setup_full()
         os.remove(os.path.join(self.target, "scripts/duration.py"))
         r = self._run_healthcheck()
-        self.assertEqual(r["files_found"], 16)
+        self.assertEqual(r["files_found"], 15)
         self.assertIn("scripts/duration.py", r["files_missing"])
 
 
@@ -276,7 +276,7 @@ class TestMissingSingleHook(_Base):
         self._setup_full()
         os.remove(os.path.join(self.target, "hooks/worklog.sh"))
         r = self._run_healthcheck()
-        self.assertEqual(r["files_found"], 16)
+        self.assertEqual(r["files_found"], 15)
         self.assertIn("hooks/worklog.sh", r["files_missing"])
 
 
@@ -287,7 +287,7 @@ class TestMissingAllScripts(_Base):
         self._setup_full()
         shutil.rmtree(os.path.join(self.target, "scripts"))
         r = self._run_healthcheck()
-        self.assertEqual(r["files_found"], 12)
+        self.assertEqual(r["files_found"], 11)
         self.assertEqual(len(r["files_missing"]), 5)
 
 
@@ -299,7 +299,7 @@ class TestMissingAllHooks(_Base):
         shutil.rmtree(os.path.join(self.target, "hooks"))
         r = self._run_healthcheck()
         self.assertEqual(r["files_found"], 11)
-        self.assertEqual(len(r["files_missing"]), 6)
+        self.assertEqual(len(r["files_missing"]), 5)
 
 
 class TestMissingAllCommands(_Base):
@@ -309,7 +309,7 @@ class TestMissingAllCommands(_Base):
         self._setup_full()
         shutil.rmtree(os.path.join(self.target, "commands"))
         r = self._run_healthcheck()
-        self.assertEqual(r["files_found"], 13)
+        self.assertEqual(r["files_found"], 12)
 
 
 class TestMissingAllRules(_Base):
@@ -319,7 +319,7 @@ class TestMissingAllRules(_Base):
         self._setup_full()
         shutil.rmtree(os.path.join(self.target, "rules"))
         r = self._run_healthcheck()
-        self.assertEqual(r["files_found"], 16)
+        self.assertEqual(r["files_found"], 15)
 
 
 class TestMissingGitHookFile(_Base):
@@ -329,7 +329,7 @@ class TestMissingGitHookFile(_Base):
         self._setup_full()
         os.remove(os.path.join(self.target, "git-hooks/post-commit"))
         r = self._run_healthcheck()
-        self.assertEqual(r["files_found"], 16)
+        self.assertEqual(r["files_found"], 15)
         self.assertIn("git-hooks/post-commit", r["files_missing"])
         # 연쇄: git hook도 실패
         self.assertNotEqual(r["git_hook"], "ok")
@@ -346,7 +346,7 @@ class TestMissingAllFiles(_Base):
                 os.remove(p)
         r = self._run_healthcheck()
         self.assertEqual(r["files_found"], 0)
-        self.assertEqual(len(r["files_missing"]), 17)
+        self.assertEqual(len(r["files_missing"]), 16)
 
 
 # ══════════════════════════════════════════════════════════════════════════════

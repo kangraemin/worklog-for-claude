@@ -1,0 +1,8 @@
+#!/bin/bash
+# worklog-for-claude repo hook forwarder
+# 전역 core.hooksPath 를 쓰면 git 이 .git/hooks 를 보지 않는다.
+# 이 파일을 훅 이름별로 복사해 두고, 레포 자체 훅이 있으면 그대로 넘긴다.
+_COMMON=$(git rev-parse --git-common-dir 2>/dev/null) || exit 0
+HOOK="$_COMMON/hooks/$(basename "$0")"
+[ -x "$HOOK" ] && [ ! "$HOOK" -ef "$0" ] && exec "$HOOK" "$@"
+exit 0

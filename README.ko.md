@@ -67,9 +67,9 @@ flowchart TD
 
 **일반 터미널에서는** [post-commit 훅](hooks/post-commit.sh)이 커밋 메시지와 바뀐 파일 이름을 `claude -p`에 넘겨 요약을 받아요. 커밋은 이미 끝난 상태지만, 요약이 나올 때까지 터미널이 기다려요. 요약에 실패하면 커밋 메시지와 파일 목록을 기록해요.
 
-**토큰과 비용은** Claude Code가 내 컴퓨터에 남기는 세션 로그에서 가져와요. [`token-cost.py`](scripts/token-cost.py)는 마지막 기록 뒤로 이 프로젝트에서 쓴 양을 더하고 가격표를 적용해요. [`duration.py`](scripts/duration.py)는 실제로 흐른 시간이 아니라 같은 로그에 적힌 소요 시간을 더해요.
+**토큰과 비용은** Claude Code가 내 컴퓨터에 남기는 세션 로그에서 가져와요. [`token-cost.py`](scripts/token-cost.py)는 이 프로젝트의 마지막 기록 뒤로 쓴 양을 더하고 가격표를 적용해요. 프로젝트의 첫 기록은 가장 최근 세션만 세요. [`duration.py`](scripts/duration.py)는 실제로 흐른 시간이 아니라 같은 로그에 적힌 소요 시간을 더해요.
 
-**옮기기는 여러 번 해도 괜찮아요.** [옮기기 스크립트](scripts/notion-migrate-worklogs.sh)는 이미 보낸 기록을 기억했다가 다음에는 건너뛰어요. 다만 기록을 쓸 때 바로 Notion으로 간 것은 몰라요. [알려진 문제](#알려진-문제)를 보세요.
+**옮기기는 여러 번 해도 괜찮아요.** [옮기기 스크립트](scripts/notion-migrate-worklogs.sh)는 이미 보낸 기록을 기억했다가 다음에는 건너뛰어요. 기록을 쓸 때 바로 Notion으로 간 것도 적어 둬요.
 
 ## Notion 설정
 
@@ -92,22 +92,17 @@ Claude Code `settings.json`의 `env` 아래에 있어요. 토큰은 `.env`에 �
 | `WORKLOG_DEST` | `git`(로컬 파일), `notion`(로컬 파일과 Notion), `notion-only` | `git` |
 | `WORKLOG_GIT_TRACK` | `true`, `false` | `true` |
 | `WORKLOG_LANG` | `ko`, `en` | `ko` |
+| `WORKLOG_AUTO_UPDATE` | `true`, `false`(하루 한 번 하는 자동 업데이트 끄기) | `true` |
 | `NOTION_DB_ID` | 데이터베이스 ID | 없음 |
 | `AI_WORKLOG_DIR` | 설치 폴더. 설치 스크립트가 정해요 | `~/.claude` |
 | `NOTION_TOKEN` | Notion 통합 토큰(`.env`에 저장) | 없음 |
 
 ## 알려진 문제
 
-- **비용은 추정치이고 $0으로 나올 수 있어요.** 가격표에는 Claude Opus 4.6, Sonnet 4.6, Haiku 4.5만 있고 2026-03-18에 마지막으로 확인했어요. 다른 모델은 $0으로 계산해요.
-- **첫 기록은 숫자가 아주 클 수 있어요.** 기준이 될 이전 기록이 없어서, 로그에 남은 프로젝트의 사용량을 전부 더해요.
-- **프로젝트를 오가면 사용량이 빠질 수 있어요.** "마지막 기록" 시각을 모든 프로젝트가 같이 써요. 한 프로젝트에서 기록하면 다른 프로젝트에서 그전에 쓴 사용량은 빠져요.
-- **전역으로 설치하면 레포에 있던 git 훅이 실행되지 않아요.** git의 `core.hooksPath`를 바꾸기 때문에 git이 `.git/hooks`를 보지 않아요. `.git/hooks/post-commit.local`이라는 파일만 계속 불러요. `pre-commit` 같은 다른 훅은 실행되지 않아요.
-- **터미널 커밋이 끝없이 반복될 수 있어요.** 업데이트하거나 한 레포에 두 번 설치하면, 이 도구의 훅이 `.git/hooks/post-commit.local`로 저장돼 자기 자신을 부를 수 있어요. 그 파일에 `worklog-for-claude`라는 말이 있으면 지우세요.
-- **업데이트가 저절로 설치돼요.** 하루에 한 번 `main` 브랜치의 최신 파일을 내려받아 바꿔요. 끄는 설정은 없어요.
-- **한 프로젝트에만 설치해도 완전히 분리되지 않아요.** `~/.claude/settings.json`이 있으면 업데이트 확인이 거기에도 훅을 추가해요. 셸에 `AI_WORKLOG_DIR`을 설정하지 않으면 터미널 커밋은 기록되지 않아요. `/worklog-update`는 스크립트를 `~/.claude`에서만 찾기 때문에, 전역 설치가 없으면 실패해요.
-- **`/worklog-migrate --all`이 기록을 중복으로 보낼 수 있어요.** `WORKLOG_DEST=notion`이면 기록을 쓸 때 이미 Notion으로 보내요. 그런데 옮기기 스크립트에는 그 사실이 남지 않아서 한 번 더 보내요.
-- **옮긴 기록은 한국 시간으로 저장돼요.** 어느 시간대에 있든 모든 기록에 UTC+9를 붙여요.
-- **`/worklog-config`의 상태 점검은 실행되지 않아요.** 설치 스크립트가 그 점검 스크립트를 복사하지 않아요.
+- **비용은 추정치예요.** 2026-12-25에 확인한 [공식 가격표](https://platform.claude.com/docs/en/about-claude/pricing)를 써요. 거기 없는 모델은 $0으로 계산해요. 웹 검색 같은 토큰 외 요금은 빠져요.
+- **전역 설치는 git의 `core.hooksPath`를 바꿔요.** 레포의 `.git/hooks`는 전달 파일을 통해 계속 실행돼요. 그 폴더에 직접 써 넣는 도구(예: `git lfs install`)는 이미 훅이 있다고 알릴 수 있어요. `core.hooksPath`를 이미 쓰고 있었고 거기에 `post-commit`이 있으면 그대로 두고 추가할 줄을 알려 줘요.
+- **업데이트가 저절로 설치돼요.** 하루에 한 번 `main` 브랜치의 최신 파일을 내려받아 바꿔요. 끄려면 `WORKLOG_AUTO_UPDATE=false`로 두세요. `/worklog-update`는 그래도 동작해요.
+- **예전 기록은 두 번 보내질 수 있어요.** 이 버전 전에 Notion으로 보낸 기록은 남아 있지 않아서 `/worklog-migrate --all`이 다시 보내요. `--date`로 날짜를 골라 주세요.
 
 ## 제거
 
@@ -115,11 +110,11 @@ Claude Code `settings.json`의 `env` 아래에 있어요. 토큰은 `.env`에 �
 bash <(curl -fsSL https://raw.githubusercontent.com/kangraemin/worklog-for-claude/main/uninstall.sh)
 ```
 
-`.worklogs/` 파일과 `.env`는 남아요. 먼저 `settings.json`을 백업하세요. 제거 스크립트는 명령에 `stop.sh`나 `session-end.sh` 같은 이름이 들어간 훅을 다른 도구의 것이라도 모두 지워요.
+`.worklogs/` 파일과 `.env`는 남아요. 제거 스크립트는 자기가 설치한 파일을 가리키는 훅만 지워요. 직접 넣은 코드가 남은 훅 파일은 등록도 그대로 둬요.
 
 ## 테스트
 
-[`tests/`](tests)에 있는 Python 파일 아홉 개가 설치, 훅, 기록 쓰기, 옮기기를 다뤄요.
+[`tests/`](tests)에 있는 Python 파일 열 개가 설치, 훅, 기록 쓰기, 옮기기를 다뤄요.
 
 ```bash
 python3 -m pytest tests/

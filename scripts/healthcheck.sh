@@ -187,6 +187,15 @@ GIT_HOOK_DETAIL=""
 
 HOOKS_PATH="${HEALTHCHECK_GIT_HOOKS_PATH:-$(git config --global core.hooksPath 2>/dev/null || echo "")}"
 
+# 한 프로젝트 설치는 core.hooksPath 대신 그 레포의 hooks 를 쓴다
+if [ -z "$HOOKS_PATH" ] && [ "$(basename "$AI_WORKLOG_DIR")" = ".claude" ]; then
+  _COMMON=$(cd "$(dirname "$AI_WORKLOG_DIR")" 2>/dev/null && git rev-parse --git-common-dir 2>/dev/null || echo "")
+  case "$_COMMON" in ""|/*) ;; *) _COMMON="$(dirname "$AI_WORKLOG_DIR")/$_COMMON" ;; esac
+  if [ -n "$_COMMON" ] && grep -q "post-commit.sh" "$_COMMON/hooks/post-commit" 2>/dev/null; then
+    HOOKS_PATH="$_COMMON/hooks"
+  fi
+fi
+
 if [ -z "$HOOKS_PATH" ]; then
   GIT_HOOK_STATUS="missing"
   GIT_HOOK_DETAIL="core.hooksPath 미설정"

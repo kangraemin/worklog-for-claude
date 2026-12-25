@@ -29,15 +29,22 @@ done
 _ensure_hook() {
   local sf="$1" event="$2" cmd="$3" timeout="$4" is_async="$5" matcher="${6:-}"
   [ -f "$sf" ] || return 0
-  local basename
+  local basename added
   basename=$(basename "$cmd")
-  grep -q "$basename" "$sf" 2>/dev/null && return 0
-  $PYTHON -c "
-import json, sys
+  added=$($PYTHON -c "
+import json, os, sys
 sf, event, cmd = sys.argv[1], sys.argv[2], sys.argv[3]
 timeout, is_async, matcher = int(sys.argv[4]), sys.argv[5] == 'true', sys.argv[6]
 cfg = json.load(open(sf))
 hooks = cfg.setdefault('hooks', {})
+# 파일 이름이 아니라 전체 경로로 비교 (다른 도구의 stop.sh 와 구분)
+def norm(s):
+    return os.path.expanduser(s.replace(chr(36) + '{HOME}', '~').replace(chr(36) + 'HOME', '~'))
+for groups in hooks.values():
+    for group in groups:
+        for h in group.get('hooks', []):
+            if norm(cmd) in norm(h.get('command', '')):
+                sys.exit(0)
 entries = hooks.setdefault(event, [])
 hook = {'type': 'command', 'command': cmd, 'timeout': timeout}
 if is_async:
@@ -50,16 +57,62 @@ with open(sf, 'w') as f:
     json.dump(cfg, f, indent=2, ensure_ascii=False)
     f.write('\n')
 print('added')
-" "$sf" "$event" "$cmd" "$timeout" "$is_async" "$matcher" >/dev/null 2>&1
-  echo -e "${_G:-}✓${_N:-}  ${event} hook 등록: $basename" >&2
+" "$sf" "$event" "$cmd" "$timeout" "$is_async" "$matcher" 2>/dev/null) || return 0
+  [ "$added" = "added" ] && echo -e "${_G:-}✓${_N:-}  ${event} hook 등록: $basename" >&2
+  return 0
 }
 
-SETTINGS="$HOME/.claude/settings.json"
+# 한 프로젝트 설치는 그 프로젝트의 settings.json 만 건드린다
+SETTINGS="$AI_WORKLOG_DIR/settings.json"
 _ensure_hook "$SETTINGS" "PostToolUse"  "$AI_WORKLOG_DIR/hooks/worklog.sh"           5  true  ""     || true
 _ensure_hook "$SETTINGS" "PostToolUse"  "$AI_WORKLOG_DIR/hooks/on-commit.sh"         5  false "Bash" || true
 _ensure_hook "$SETTINGS" "SessionStart" "$AI_WORKLOG_DIR/scripts/worklog-update-check.sh"   15  false ""     || true
 _ensure_hook "$SETTINGS" "SessionEnd"   "$AI_WORKLOG_DIR/hooks/session-end.sh"      15  false ""     || true
 _ensure_hook "$SETTINGS" "Stop"         "$AI_WORKLOG_DIR/hooks/stop.sh"             15  false ""     || true
+
+# ── 자동 업데이트 끄기: WORKLOG_AUTO_UPDATE=false ─────────────────────────────
+# --force (/worklog-update) 와 --check-only 는 그대로 동작
+if [ "${WORKLOG_AUTO_UPDATE:-true}" = "false" ] && [ "$FORCE" = false ] && [ "$CHECK_ONLY" = false ]; then
+  exit 0
+fi
+
+# ── 공용 hook 파일은 관리 블록만 바꾼다 (install.sh 의 install_file 과 같은 규칙) ──
+# 새 파일($1)에 사용자가 덧붙인 내용($2)을 합쳐 $1 에 다시 쓴다
+_keep_user_hook_lines() {
+  local new="$1" cur="$2" file="$3"
+  case "$file" in
+    hooks/worklog.sh|hooks/on-commit.sh|hooks/session-end.sh|hooks/stop.sh) ;;
+    *) return 0 ;;
+  esac
+  [ -f "$cur" ] || return 0
+  $PYTHON - "$new" "$cur" <<'PY'
+import re, sys
+new_path, cur_path = sys.argv[1], sys.argv[2]
+src = open(new_path, encoding="utf-8").read()
+dst = open(cur_path, encoding="utf-8").read()
+
+def block(text, name):
+    start = text.find(f"# --- {name} start ---")
+    end_marker = f"# --- {name} end ---"
+    end = text.find(end_marker)
+    return None if start == -1 or end < start else (start, end + len(end_marker))
+
+new_block = block(src, "worklog-for-claude")
+if not new_block:
+    sys.exit(0)  # 블록이 없는 새 파일은 그대로 교체
+managed = src[new_block[0]:new_block[1]]
+old = block(dst, "worklog-for-claude") or block(dst, "ai-worklog")
+if old:
+    merged = dst[:old[0]] + managed + dst[old[1]:]
+else:
+    exit_line = re.search(r"^exit\s+0\s*$", dst, re.MULTILINE)
+    if exit_line:
+        merged = dst[:exit_line.start()] + managed + "\n\n" + dst[exit_line.start():]
+    else:
+        merged = dst.rstrip("\n") + "\n\n" + managed + "\n"
+open(new_path, "w", encoding="utf-8").write(merged)
+PY
+}
 
 # ── critical 파일 무결성 검증 + 자동 복구 (24h throttle 무관) ────────────────
 # 외부 도구(git lfs install 등)가 hook을 덮어씌운 경우 자동 복구.
@@ -80,6 +133,7 @@ _restore_critical() {
       return 0
     fi
     mkdir -p "$(dirname "$path")"
+    if ! _keep_user_hook_lines "$tmp" "$path" "$file"; then rm -f "$tmp"; return 0; fi
     mv "$tmp" "$path"
     chmod +x "$path" 2>/dev/null || true
     echo -e "${_C_Y}⚠${_C_N}  worklog-for-claude: 무결성 복구 — $file" >&2
@@ -174,6 +228,7 @@ FILES=(
   "scripts/token-cost.py"
   "scripts/duration.py"
   "scripts/worklog-update-check.sh"
+  "scripts/healthcheck.sh"
   # hooks
   "hooks/post-commit.sh"
   "hooks/on-commit.sh"
@@ -182,6 +237,7 @@ FILES=(
   "hooks/stop.sh"
   # git-hooks
   "git-hooks/post-commit"
+  "git-hooks/repo-hook"
   # commands
   "commands/worklog.md"
   "commands/worklog-update.md"
@@ -209,6 +265,12 @@ for file in "${FILES[@]}"; do
     if [[ "$file" == *.sh ]] && ! bash -n "$tmp" 2>/dev/null; then
       rm -f "$tmp"
       echo -e "${_R}✗${_N}  ${file} (구문 오류)" >&2
+      FAILED=$(( FAILED + 1 ))
+      continue
+    fi
+    if ! _keep_user_hook_lines "$tmp" "$dst" "$file"; then
+      rm -f "$tmp"
+      echo -e "${_R}✗${_N}  ${file} (합치기 실패, 그대로 둠)" >&2
       FAILED=$(( FAILED + 1 ))
       continue
     fi
@@ -260,16 +322,45 @@ for _sf in "$HOME/.claude/settings.json" ${REPO_ROOT:+"$REPO_ROOT/.claude/settin
 done
 
 # ── post-update: git hook 재설치 ──────────────────────────────────────────────
+_is_ours() {
+  grep -qE '(worklog-for-claude|ai-worklog) hooks/post-commit\.sh' "$1" 2>/dev/null
+}
 HOOK_SRC="$AI_WORKLOG_DIR/git-hooks/post-commit"
 REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
 if [ -n "$REPO_ROOT" ] && [ -f "$HOOK_SRC" ]; then
-  HOOK_DST="$REPO_ROOT/.git/hooks/post-commit"
-  mkdir -p "$REPO_ROOT/.git/hooks"
-  if [ -f "$HOOK_DST" ] && ! grep -q "ai-worklog" "$HOOK_DST" 2>/dev/null; then
-    mv "$HOOK_DST" "$HOOK_DST.local"
+  _COMMON=$(cd "$REPO_ROOT" && git rev-parse --git-common-dir)
+  case "$_COMMON" in /*) ;; *) _COMMON="$REPO_ROOT/$_COMMON" ;; esac
+  HOOK_DST="$_COMMON/hooks/post-commit"
+  # 예전 버전이 자기 자신을 .local 로 저장해 둔 경우 지운다
+  if _is_ours "$HOOK_DST.local"; then rm -f "$HOOK_DST.local"; fi
+  if _is_ours "$HOOK_DST"; then
+    cp "$HOOK_SRC" "$HOOK_DST"
+    chmod +x "$HOOK_DST"
+  elif [ "$AI_WORKLOG_DIR" -ef "$REPO_ROOT/.claude" ]; then
+    # 이 프로젝트에 설치한 경우에만 새로 건다. 남의 hook 은 .local 로 보존
+    if [ -f "$HOOK_DST" ] && [ -f "$HOOK_DST.local" ]; then
+      echo "worklog-for-claude: $HOOK_DST 와 .local 이 이미 있어 git hook 은 그대로 둡니다" >&2
+    else
+      mkdir -p "$_COMMON/hooks"
+      if [ -f "$HOOK_DST" ]; then mv "$HOOK_DST" "$HOOK_DST.local"; fi
+      cp "$HOOK_SRC" "$HOOK_DST"
+      chmod +x "$HOOK_DST"
+    fi
   fi
-  cp "$HOOK_SRC" "$HOOK_DST"
-  chmod +x "$HOOK_DST"
+fi
+
+# 전역 설치: 레포 자체 hook 전달 파일 만들기
+FORWARD_SRC="$AI_WORKLOG_DIR/git-hooks/repo-hook"
+if [ -f "$FORWARD_SRC" ] && [ "$(git config --global core.hooksPath 2>/dev/null || true)" = "$AI_WORKLOG_DIR/git-hooks" ]; then
+  for _name in applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit \
+               prepare-commit-msg commit-msg pre-rebase post-checkout post-merge pre-push \
+               post-rewrite pre-auto-gc sendemail-validate pre-receive update post-receive post-update; do
+    _dst="$AI_WORKLOG_DIR/git-hooks/$_name"
+    if [ ! -e "$_dst" ] || grep -q "worklog-for-claude repo hook forwarder" "$_dst" 2>/dev/null; then
+      cp "$FORWARD_SRC" "$_dst"
+      chmod +x "$_dst"
+    fi
+  done
 fi
 
 # ── 버전 파일 갱신 ───────────────────────────────────────────────────────────

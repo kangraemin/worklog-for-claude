@@ -412,6 +412,7 @@ copy_file "$PACKAGE_DIR/scripts/duration.py"                "$TARGET_DIR/scripts
 copy_file "$PACKAGE_DIR/scripts/token-cost.py"             "$TARGET_DIR/scripts/token-cost.py"
 copy_file "$PACKAGE_DIR/scripts/worklog-update-check.sh"            "$TARGET_DIR/scripts/worklog-update-check.sh"
 copy_file "$PACKAGE_DIR/scripts/worklog-write.sh"           "$TARGET_DIR/scripts/worklog-write.sh"
+copy_file "$PACKAGE_DIR/scripts/healthcheck.sh"             "$TARGET_DIR/scripts/healthcheck.sh"
 
 # hooks (관리 블록만 교체)
 install_file "$PACKAGE_DIR/hooks/worklog.sh"           "$TARGET_DIR/hooks/worklog.sh"
@@ -435,6 +436,7 @@ chmod +x "$TARGET_DIR/scripts/notion-worklog.sh"
 chmod +x "$TARGET_DIR/scripts/notion-migrate-worklogs.sh"
 chmod +x "$TARGET_DIR/scripts/worklog-update-check.sh"
 chmod +x "$TARGET_DIR/scripts/worklog-write.sh"
+chmod +x "$TARGET_DIR/scripts/healthcheck.sh"
 chmod +x "$TARGET_DIR/hooks/worklog.sh"
 chmod +x "$TARGET_DIR/hooks/session-end.sh"
 chmod +x "$TARGET_DIR/hooks/post-commit.sh"
@@ -575,6 +577,26 @@ mkdir -p "$GIT_HOOKS_DIR"
 copy_file "$PACKAGE_DIR/git-hooks/post-commit" "$GIT_HOOKS_DIR/post-commit"
 chmod +x "$GIT_HOOKS_DIR/post-commit"
 
+_is_ours() {
+  grep -qE '(worklog-for-claude|ai-worklog) hooks/post-commit\.sh' "$1" 2>/dev/null
+}
+copy_file "$PACKAGE_DIR/git-hooks/repo-hook" "$GIT_HOOKS_DIR/repo-hook"
+
+# 전역 hooksPath 를 쓰면 git 이 .git/hooks 를 보지 않으므로 레포 hook 으로 넘겨 준다
+install_forwarders() {
+  local name dst
+  for name in applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit \
+              prepare-commit-msg commit-msg pre-rebase post-checkout post-merge pre-push \
+              post-rewrite pre-auto-gc sendemail-validate pre-receive update post-receive post-update; do
+    dst="$GIT_HOOKS_DIR/$name"
+    if [ ! -e "$dst" ] || grep -q "worklog-for-claude repo hook forwarder" "$dst" 2>/dev/null; then
+      cp "$PACKAGE_DIR/git-hooks/repo-hook" "$dst"
+      chmod +x "$dst"
+    fi
+  done
+  ok "$(t '레포 자체 git hook 연결' 'Repository git hooks forwarded')"
+}
+
 if [ "$SCOPE" = "global" ]; then
   # 전역: core.hooksPath 설정
   CURRENT_HOOKS_PATH=$(git config --global core.hooksPath 2>/dev/null || true)
@@ -582,31 +604,44 @@ if [ "$SCOPE" = "global" ]; then
   if [ -z "$CURRENT_HOOKS_PATH" ]; then
     git config --global core.hooksPath "$GIT_HOOKS_DIR"
     ok "$(t '전역 git hooksPath 설정' 'Global git hooksPath configured'): $GIT_HOOKS_DIR"
+    install_forwarders
   elif [ "$CURRENT_HOOKS_PATH" = "$GIT_HOOKS_DIR" ]; then
     ok "$(t '전역 git hooksPath 이미 설정됨' 'Global git hooksPath already set'): $GIT_HOOKS_DIR"
+    install_forwarders
   else
     warn "$(t '기존 core.hooksPath 발견' 'Existing core.hooksPath found'): $CURRENT_HOOKS_PATH"
     info "$(t '기존 경로에 post-commit hook도 설치합니다.' 'Also installing post-commit hook to existing path.')"
-    # 기존 hooksPath에도 post-commit 설치 (chaining)
+    # 기존 hooksPath에도 post-commit 설치 (chaining). 남의 hook 은 덮어쓰지 않는다
     if [ -d "$CURRENT_HOOKS_PATH" ]; then
-      copy_file "$PACKAGE_DIR/git-hooks/post-commit" "$CURRENT_HOOKS_PATH/post-commit"
-      chmod +x "$CURRENT_HOOKS_PATH/post-commit"
+      if [ -e "$CURRENT_HOOKS_PATH/post-commit" ] && ! _is_ours "$CURRENT_HOOKS_PATH/post-commit"; then
+        warn "$(t '이미 post-commit 이 있어 그대로 둡니다. 그 파일에 다음 줄을 넣으세요' \
+                'A post-commit hook already exists and was left alone. Add this line to it'): bash \"$GIT_HOOKS_DIR/post-commit\""
+      else
+        copy_file "$PACKAGE_DIR/git-hooks/post-commit" "$CURRENT_HOOKS_PATH/post-commit"
+        chmod +x "$CURRENT_HOOKS_PATH/post-commit"
+      fi
     fi
   fi
-
-  info "$(t 'hook chaining: 레포별 hook은 .git/hooks/post-commit.local로 이름 변경하세요.' \
-          'Hook chaining: rename repo hooks to .git/hooks/post-commit.local')"
 else
   # 로컬: 현재 레포 .git/hooks/에 설치
-  REPO_GIT_DIR=$(git rev-parse --git-dir 2>/dev/null || true)
+  REPO_GIT_DIR=$(git rev-parse --git-common-dir 2>/dev/null || true)
   if [ -n "$REPO_GIT_DIR" ]; then
     LOCAL_HOOK="$REPO_GIT_DIR/hooks/post-commit"
-    if [ -f "$LOCAL_HOOK" ]; then
-      # 기존 hook → .local로 보존 (chaining)
+    mkdir -p "$REPO_GIT_DIR/hooks"
+    # 예전 버전이 자기 자신을 .local 로 저장해 둔 경우 지운다
+    if _is_ours "${LOCAL_HOOK}.local"; then
+      rm -f "${LOCAL_HOOK}.local"
+      warn "$(t '자기 자신을 부르던 post-commit.local 삭제' 'Removed a post-commit.local that called itself')"
+    fi
+    # 남의 hook 만 .local 로 보존 (chaining)
+    if [ -f "$LOCAL_HOOK" ] && ! _is_ours "$LOCAL_HOOK"; then
       if [ ! -f "${LOCAL_HOOK}.local" ]; then
         mv "$LOCAL_HOOK" "${LOCAL_HOOK}.local"
         warn "$(t '기존 post-commit hook → post-commit.local로 보존' \
                 'Existing post-commit hook preserved as post-commit.local')"
+      else
+        warn "$(t 'post-commit.local 이 이미 있어 기존 hook 은 post-commit.bak 으로 남깁니다' \
+                'post-commit.local already exists; the old hook is kept as post-commit.bak')"
       fi
     fi
     copy_file "$PACKAGE_DIR/git-hooks/post-commit" "$LOCAL_HOOK"
@@ -631,7 +666,7 @@ echo "  ├─ $(t '언어' 'Language'):  $WORKLOG_LANG"
 if [ -n "$NOTION_DB_ID" ]; then
 echo "  ├─ Notion DB: $NOTION_DB_ID"
 fi
-echo "  ├─ $(t '훅' 'Hooks'):      PostToolUse (3), SessionStart, SessionEnd, Stop"
+echo "  ├─ $(t '훅' 'Hooks'):      PostToolUse (2), SessionStart, SessionEnd, Stop"
 echo "  └─ $(t 'Git Hook' 'Git Hook'):  post-commit ($(t '터미널 커밋 시 워크로그' 'worklog on terminal commits'))"
 
 echo ""

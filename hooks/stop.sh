@@ -46,7 +46,8 @@ if [ -d "$PENDING_DIR" ]; then
   for f in "$PENDING_DIR"/*.json; do
     [ -f "$f" ] || continue
     pcwd=$(jq -r '.project_cwd // ""' "$f" 2>/dev/null)
-    if [ "$pcwd" = "$CWD" ]; then
+    # 마커는 레포 최상위 경로로 저장되므로 하위 폴더 세션도 최상위로 비교
+    if [ "$pcwd" = "$TOP" ]; then
       cmsg=$(jq -r '.commit_msg // ""' "$f" 2>/dev/null | head -1)
       PENDING_INFO="${PENDING_INFO}- ${cmsg}\n"
     fi

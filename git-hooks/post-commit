@@ -3,6 +3,16 @@
 # core.hooksPath 또는 .git/hooks/post-commit 에 설치됨
 
 # worklog-for-claude hooks/post-commit.sh 로 위임
+# 로컬 설치: 이 래퍼가 그 레포의 .git/hooks 에 있을 때만 레포의 .claude/ 를 쓴다
+# (전역 hooksPath 로 불릴 때는 남의 레포 .claude/ 코드를 실행하지 않는다)
+if [ -z "${AI_WORKLOG_DIR:-}" ]; then
+  _COMMON=$(git rev-parse --git-common-dir 2>/dev/null)
+  _TOP=$(git rev-parse --show-toplevel 2>/dev/null)
+  if [ "$(dirname "$0")" -ef "$_COMMON/hooks" ] && [ -f "$_TOP/.claude/hooks/post-commit.sh" ]; then
+    export AI_WORKLOG_DIR="$_TOP/.claude"
+  fi
+fi
+
 AI_WORKLOG_DIR="${AI_WORKLOG_DIR:-$HOME/.claude}"
 HOOK_SCRIPT="$AI_WORKLOG_DIR/hooks/post-commit.sh"
 
